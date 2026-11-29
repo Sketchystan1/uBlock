@@ -21,6 +21,7 @@ if ( fs.existsSync(networkPath) ) {
     const network = () => {
         let listener;
         let decideInstall;
+        let suspensions = 0;
         const reloaded = [];
         const badges = [];
         const vAPI = {
@@ -44,11 +45,24 @@ if ( fs.existsSync(networkPath) ) {
         });
         vm.runInContext(shims.slice(begin, end).replace(/^export \{.*\};\r?$/gm, ''), context);
         vm.runInContext(base, context);
+        const baseSuspend = vAPI.Net.prototype.suspend;
+        vAPI.Net.prototype.suspend = function(...args) {
+            suspensions += 1;
+            return baseSuspend.apply(this, args);
+        };
         vm.runInContext(ext.slice(0, start + 'vAPI.net.start();'.length), context);
-        assert.equal(vAPI.net.suspendDepth, 1, 'patching the base and subclass suspends exactly once');
+        assert.equal(suspensions, 1, 'patching the base and subclass suspends exactly once');
         return {
             net: vAPI.net, reloaded, badges,
             request: (details = {}) => listener({ tabId: 1, type: 'script', url: 'https://example.test/file.js', ...details }),
+            startFiltering: (listener, details = {}) => {
+                if ( typeof vAPI.net.setBeforeRequestListener === 'function' ) {
+                    vAPI.net.setBeforeRequestListener(listener, details);
+                } else {
+                    vAPI.net.setSuspendableListener(listener);
+                    vAPI.net.unsuspend({ all: true, ...details });
+                }
+            },
             install: async installType => {
                 decideInstall({ installType });
                 await new Promise(resolve => setImmediate(resolve));
@@ -56,6 +70,7 @@ if ( fs.existsSync(networkPath) ) {
         };
     };
     const admin = network();
+    assert.equal(admin.request({ tabId: -1 }), undefined, 'background requests are never parked');
     const early = admin.request();
     assert.equal(typeof early?.then, 'function', 'park requests before install detection completes');
     let settled = false;
@@ -64,12 +79,13 @@ if ( fs.existsSync(networkPath) ) {
     assert.equal(settled, false, 'policy requests wait for filter readiness');
     const filtered = [];
     const otherTab = admin.request({ tabId: 2 });
-    admin.net.setSuspendableListener(details => { filtered.push(details.tabId); return { cancel: true }; });
-    admin.net.unsuspend({ all: true });
+    admin.startFiltering(details => { filtered.push(details.tabId); return { cancel: true }; });
     assert.equal((await early).cancel, true);
     assert.equal((await otherTab).cancel, true);
     assert.deepEqual(filtered, [ 1, 2 ], 'each tab filters its parked request exactly once');
     assert.deepEqual(admin.reloaded, [], 'held policy requests never trigger fallback reloads');
+    assert.equal(admin.request({ tabId: 3 }).cancel, true, 'ready requests filter immediately');
+    assert.deepEqual(filtered, [ 1, 2, 3 ]);
 
     const normal = network();
     const optimistic = normal.request();
@@ -79,8 +95,7 @@ if ( fs.existsSync(networkPath) ) {
     assert.ok(normal.badges.some(([, text]) => text === '!'), 'degraded startup keeps its warning badge');
     assert.equal(normal.request().cancel, true, 'non-policy installs fall back to cancellation');
     assert.equal(normal.request({ type: 'main_frame' }), undefined, 'fallback preserves main-frame exemption');
-    normal.net.setSuspendableListener(() => { throw new Error('fallback must not filter completed requests'); });
-    normal.net.unsuspend({ all: true });
+    normal.startFiltering(() => { throw new Error('fallback must not filter completed requests'); });
     assert.deepEqual(normal.reloaded, [ 1 ], 'fallback reloads the affected tab once');
 
     const disabled = network();
@@ -89,16 +104,22 @@ if ( fs.existsSync(networkPath) ) {
     disabled.net.unsuspend({ all: true, discard: true, clear: false });
     assert.equal(await discarded, undefined, 'disabling suspension releases parked requests');
     assert.equal(disabled.request(), undefined, 'disabled suspension does not park later requests');
-    disabled.net.setSuspendableListener(() => { throw new Error('discarded requests must not be filtered'); });
-    disabled.net.unsuspend({ all: true, discard: true });
+    disabled.startFiltering(() => { throw new Error('discarded requests must not be filtered'); }, { discard: true });
     assert.deepEqual(disabled.reloaded, []);
 
     const failed = network();
     await failed.install('admin');
     const pending = failed.request();
-    failed.net.setSuspendableListener(() => { throw new Error('filter failed'); });
-    failed.net.unsuspend({ all: true });
+    failed.startFiltering(() => { throw new Error('filter failed'); });
     assert.equal(await pending, undefined, 'filter errors never leave a request parked forever');
+
+    const ready = network();
+    const completed = ready.request();
+    ready.startFiltering(() => ({ cancel: true }));
+    assert.equal((await completed).cancel, true);
+    await ready.install('normal');
+    assert.equal(ready.net.hasUnprocessedRequest(1), false, 'late install detection never requeues filtered requests');
+    assert.deepEqual(ready.reloaded, []);
     console.log('Network runtime checks passed: early suspension, per-tab release, fallback, opt-out and filter errors.');
 }
 const source = fs.readFileSync(path.join(pkgDir, 'js/start.js'), 'utf8');

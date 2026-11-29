@@ -1297,22 +1297,19 @@ const pendingRequests = net => {
 // meantime, double-counting a request which has already completed. Recording is
 // all that is wanted here, and it is moot once uBO is up anyway.
 const discardPendingRequests = net => {
-    // New upstream keeps the deferred entries in its per-tab queue.
-    if ( typeof net.unsuspendManyRequests === 'function' ) {
-        for ( const entries of net.unprocessedTabs.values() ) {
-            for ( const entry of entries ) {
-                if ( typeof entry.resolve !== 'function' ) { continue; }
-                entry.resolve();
-                entry.outcome = undefined;
-                delete entry.resolve;
-                self.vAPI.setDefaultIcon(null, '!');
-            }
-        }
-        return;
-    }
     const pending = pendingByNet.get(net);
     if ( pending === undefined || pending.length === 0 ) { return; }
     pendingByNet.set(net, []);
+    // Keep our own references: upstream's per-tab queue is private.
+    if ( typeof net.unsuspendManyRequests === 'function' ) {
+        for ( const entry of pending ) {
+            entry.resolve();
+            entry.outcome = undefined;
+            delete entry.resolve;
+            self.vAPI.setDefaultIcon(null, '!');
+        }
+        return;
+    }
     for ( const entry of pending ) {
         entry.resolve();
         net.onUnprocessedRequest(entry.details);
@@ -1437,9 +1434,14 @@ const patchNetClass = ctor => {
                 outcome: undefined,
             };
             entry.outcome = new Promise(resolve => { entry.resolve = resolve; });
+            pendingRequests(this).push(entry);
             return entry;
         };
         proto.unsuspendManyRequests = function(tabId, entries, discard = false) {
+            const pending = pendingByNet.get(this);
+            if ( pending !== undefined ) {
+                pendingByNet.set(this, pending.filter(entry => entry.details.tabId !== tabId));
+            }
             const unprocessed = [];
             for ( const entry of entries ) {
                 if ( typeof entry.resolve !== 'function' ) {
@@ -1449,7 +1451,7 @@ const patchNetClass = ctor => {
                 let outcome;
                 if ( discard !== true ) {
                     try {
-                        outcome = this.onBeforeSuspendableRequest(entry.details);
+                        outcome = (this.onBeforeRequest ?? this.onBeforeSuspendableRequest).call(this, entry.details);
                     } catch {
                     }
                 }
