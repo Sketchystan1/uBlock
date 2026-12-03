@@ -4,8 +4,31 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 
 const pkgDir = path.resolve(process.argv[2] || 'dist/build/uBlock0.chromium-mv3');
+const linked = spawnSync(process.execPath, [
+    '--experimental-vm-modules', '--input-type=module', '-e', `
+        import fs from 'node:fs';
+        import path from 'node:path';
+        import vm from 'node:vm';
+        const modules = new Map();
+        const load = filename => {
+            if ( modules.has(filename) ) { return modules.get(filename); }
+            const module = new vm.SourceTextModule(fs.readFileSync(filename, 'utf8'), {
+                identifier: filename,
+            });
+            modules.set(filename, module);
+            return module;
+        };
+        await load(path.join(process.argv[1], 'js/sw.js')).link((specifier, parent) =>
+            load(path.resolve(path.dirname(parent.identifier), specifier))
+        );
+    `, pkgDir,
+], { encoding: 'utf8', timeout: 30000 });
+assert.equal(linked.status, 0, linked.error?.message || linked.stderr);
+console.log('Service worker module imports and exports link successfully.');
+
 const networkPath = path.join(pkgDir, 'js/vapi-network.js');
 if ( fs.existsSync(networkPath) ) {
     const shims = fs.readFileSync(path.join(pkgDir, 'js/mv3-shims.js'), 'utf8');
@@ -293,6 +316,33 @@ for ( const [ channel, what ] of [
 }
 
 const post = fs.readFileSync(path.join(pkgDir, 'js/mv3-post.js'), 'utf8').replace(/\r\n/g, '\n');
+const auditSource = /^ {4}const auditBoot = async \( \) => \{[\s\S]*?^ {4}\};/m.exec(post)?.[0];
+assert.ok(auditSource, 'packaged boot audit exists');
+for ( const current of [ true, false ] ) {
+    const engine = { getFilterCount: () => 1 };
+    const ubo = { readyToFilter: true };
+    if ( current ) { ubo.staticNetFilteringEngine = engine; }
+    const context = vm.createContext({
+        µb: ubo,
+        staticNetFiltering: current ? {} : { default: engine },
+        vAPI: { storage: { get: async () => ({ selectedFilterLists: [ 'test' ] }) } },
+    });
+    const audit = vm.runInContext(`${auditSource}\nauditBoot`, context);
+    assert.equal(await audit(), null, 'a populated engine passes the boot audit');
+    const empty = { getFilterCount: () => 0 };
+    if ( current ) { ubo.staticNetFilteringEngine = empty; }
+    else { context.staticNetFiltering.default = empty; }
+    assert.equal(await audit(), 'no compiled net-filtering data despite a non-empty filter-list selection',
+        'the audit reads the active engine after replacement');
+    context.vAPI.storage.get = async () => ({ selectedFilterLists: [] });
+    assert.equal(await audit(), null, 'an empty selection permits an empty engine');
+    context.vAPI.storage.get = async () => null;
+    assert.equal(await audit(), 'storage read failed');
+    ubo.readyToFilter = false;
+    assert.equal(await audit(), 'boot did not reach readyToFilter');
+}
+console.log('Boot audit runtime checks passed: current and legacy engines, replacement, empty selection and failures.');
+
 const wrapper = /\{\n {4}const origHandler = vAPI\.messaging\.defaultHandler;[\s\S]*?\n\}/.exec(post)?.[0];
 assert.ok(wrapper, 'packaged userSettings response wrapper exists');
 for ( const callbacks of [ true, false ] ) {

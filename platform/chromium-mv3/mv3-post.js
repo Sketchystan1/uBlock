@@ -66,6 +66,7 @@ import * as benchmarks from './benchmarks.js';
 import * as frameManager from './vapi-contexts.js';
 import * as resourcesScriptlets from './resources/scriptlets.js';
 import * as staticDnrFiltering from './static-dnr-filtering.js';
+import * as staticNetFiltering from './static-net-filtering.js';
 import {
     domainFromHostname,
     entityFromHostname,
@@ -88,7 +89,6 @@ import { redirectEngine } from './redirect-engine.js';
 import scriptletFilteringEngine from './scriptlet-filtering.js';
 // Generated into the package by tools/patch-mv3-modules.mjs.
 import { scriptletShards } from './mv3-scriptlet-shards.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
 import webRequest from './traffic.js';
 import µb from './background.js';
 
@@ -1013,7 +1013,7 @@ const injectFrameScriptlets = details => {
         if (
             Array.isArray(bin.selectedFilterLists) &&
             bin.selectedFilterLists.length !== 0 &&
-            staticNetFilteringEngine.getFilterCount() === 0
+            (µb.staticNetFilteringEngine ?? staticNetFiltering.default).getFilterCount() === 0
         ) {
             return 'no compiled net-filtering data despite a non-empty filter-list selection';
         }

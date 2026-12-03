@@ -1594,7 +1594,7 @@ section('port self-checks');
         const pins = [
             [ /µb\.readyToFilter !== true/, 'the readyToFilter audit signal' ],
             [ /vAPI\.storage\.get\('selectedFilterLists'\)/, 'the storage-health audit probe' ],
-            [ /staticNetFilteringEngine\.getFilterCount\(\) === 0/, 'the engine-data audit signal' ],
+            [ /\(µb\.staticNetFilteringEngine \?\? staticNetFiltering\.default\)\.getFilterCount\(\) === 0/, 'the active engine-data audit signal' ],
             [ /bin\[RETRY_MARKER\] === true/, 'the once-guard (a used retry marker must suppress the reload)' ],
             [ /await chrome\.storage\.local\.set\(\{ \[RETRY_MARKER\]: true \}\);/, 'the marker write before the reload' ],
             [ /chrome\.runtime\.reload\(\);/, 'the reload call site' ],
@@ -1621,7 +1621,7 @@ section('port self-checks');
     }
     // Upstream anchors the audit reads.
     const drift = [
-        [ 'src/js/static-net-filtering.js', /getFilterCount = function\(\)/,
+        [ 'src/js/static-net-filtering.js', /getFilterCount(?: = function\(\)|\(\) \{)/,
           'the net-filtering engine no longer exposes getFilterCount(), which the boot audit reads' ],
         [ 'src/js/start.js', /µb\.readyToFilter = true;/,
           'start.js no longer sets readyToFilter, which the boot audit reads' ],
@@ -1801,8 +1801,8 @@ section('port self-checks');
           'saveUserFilters no longer removes the compiled entry before writing the raw asset -- the wrap in mv3-post.js leans on both' ],
         [ 'src/js/storage.js', /µb\.removeCompiledFilterList = function\(assetKey\) \{\s*\n\s*io\.remove\(`compiled\/\$\{assetKey\}`\);\s*\n\};/,
           'removeCompiledFilterList no longer returns nothing -- if it now returns io.remove()\'s promise, the wrap in mv3-post.js could await it directly instead of calling io.remove() itself' ],
-        [ 'src/js/storage.js', /µb\.loadFilterLists = function\(\) \{\s*\n\s*if \( loadingPromise instanceof Promise \)/,
-          'loadFilterLists no longer coalesces concurrent calls -- the wrap triggers it on every save' ],
+        [ 'src/js/storage.js', /µb\.loadFilterLists = function\(\) \{\s*\n\s*if \( loadingPromise instanceof Promise \)|µb\.loadFilterLists = async function loadFilterLists\(\) \{\s*ubolog\([^\n]*\);\s*const \{ promise, resolve \} = Promise\.withResolvers\(\);\s*const \{ pendingPromise \} = loadFilterLists;\s*loadFilterLists\.pendingPromise = promise;\s*await pendingPromise;[\s\S]*?\r?\n {4}resolve\(\);\r?\n\};/,
+          'loadFilterLists no longer coalesces or serializes concurrent calls -- the wrap triggers it on every save' ],
     ];
     for ( const [ rel, re, message ] of drift ) {
         if ( re.test(readRepo(rel)) ) { continue; }
