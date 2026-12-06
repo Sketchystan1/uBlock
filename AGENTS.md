@@ -88,22 +88,41 @@
    duplicate releases, move published tags, or bypass release-port pins.
    Keep upstream's `main.yml` release workflow disabled; it races `release.yml`.
 
-6. **Clean up only when requested, after successful verification.** Remove only
-   identified failed runs and issues related to the failure. Match an issue by
-   its body/run reference before deleting it. If none exists, say so; do not
-   invent a deletion. Preserve successful runs and unrelated issues/artifacts.
-   Delete a confirmed failed run with:
+   **Check whether a new fork version is needed.** A fix to shipped runtime
+   behavior needs a new release to reach installed extensions; a green workflow
+   alone does not update them. Documentation, tests, CI fixes, and compatibility
+   needed only by unreleased upstream code do not require a version bump.
+   Compare the fix with the latest published package before deciding.
+
+   For a new stable release, use the next unused `dist/mv3-build` and dispatch
+   `sync-upstream.yml` with the upstream stable tag. The sync increments the
+   build number afterward; do not increment it twice or edit upstream-owned
+   `dist/version`. Preserve the exact upstream release tree and release-port pins.
+
+6. **Clean up the repaired failure after successful verification.** A request
+   to fix a failed Actions run includes deleting that failed run and its related
+   automated issue after the replacement workflows and any required release or
+   Pages deployment succeed. No separate cleanup request is needed, unless the
+   user explicitly asks to retain them. Preserve the metadata, logs, issue body,
+   and comments under ignored `tmp/` before deletion.
+
+   Remove only failed runs covered by the repair. Match an issue by its body
+   and run references before deleting it; preserve issues with unrelated reports
+   or discussion. If none exists, say so; do not invent a deletion. Preserve
+   successful runs and unrelated issues/artifacts. Delete confirmed targets with:
 
    ```sh
    gh api --method DELETE repos/Sketchystan1/uBlock/actions/runs/<FAILED_RUN_ID>
+   gh issue delete <ISSUE_NUMBER> --repo Sketchystan1/uBlock --yes
    gh api --method GET repos/Sketchystan1/uBlock/actions/runs -f status=failure -f per_page=100 --paginate
    ```
 
    Deletion can take time to appear in listings. Check again rather than
    repeatedly deleting the same run; a subsequent GET returning 404 confirms
-   removal. Report the fix commit, upstream sync, successful run IDs, cleanup
-   results, tests performed, and any checks not performed. Read remote state
-   after an interruption before repeating a push, dispatch, or deletion.
+   removal. Verify the related issue was removed too. Report the fix commit,
+   upstream sync, successful run IDs, cleanup results, version/release decision,
+   tests performed, and any checks not performed. Read remote state after an
+   interruption before repeating a push, dispatch, or deletion.
 
 ## Known failure: upstream network API encapsulation
 
