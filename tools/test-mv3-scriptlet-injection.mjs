@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 const pkgDir = path.resolve(process.argv[2] || 'dist/build/uBlock0.chromium-mv3');
 const read = name => fs.readFileSync(path.join(pkgDir, `js/${name}.js`), 'utf8');
 const makeScriptlets = await import(pathToFileURL(path.join(pkgDir, 'js/make-scriptlets.js')));
+const { default: DynamicHostRuleFiltering } = await import(pathToFileURL(path.join(pkgDir, 'js/dynamic-net-filtering.js')));
 const plain = value => JSON.parse(JSON.stringify(value));
 const withoutImports = src => src.replace(/^import\b[\s\S]*?;\r?$/gm, '').replace(/^export /gm, '');
 const broadcasts = [];
@@ -32,7 +33,7 @@ const storage = {};
 let secret = 0;
 let warSecret = 0;
 const activeWarSecrets = new Set();
-let firewallRules = [];
+const sessionFirewall = new DynamicHostRuleFiltering();
 let trusted = false;
 const main = { name: 'main-probe.js', fn: function mainProbe() {}, world: 'MAIN' };
 const isolated = { name: 'isolated-probe.js', fn: function isolatedProbe() {}, world: 'ISOLATED' };
@@ -68,7 +69,7 @@ const pageStore = {
 const ubo = {
     readyToFilter: false,
     hiddenSettings: {},
-    userSettings: {},
+    userSettings: { advancedUserEnabled: true },
     trustedSites: { getMatcher: () => ({ match() {}, data: new Map() }) },
     pageStoreFromTabId: tabId => tabId === 1 ? pageStore : null,
 };
@@ -104,7 +105,7 @@ const context = vm.createContext({
     },
     logger: { enabled: true },
     onBroadcast: fn => { broadcasts.push(fn); return {}; },
-    sessionFirewall: { export1stPartyRules: () => firewallRules },
+    sessionFirewall,
     redirectEngine: { resources: new Map(), contentFromName: name => resources.get(name) },
     cacheStorage: {
         get: async () => storage,
@@ -227,12 +228,35 @@ trusted = true;
 assert.equal(inject(details), undefined, 'trusted sites bypass injection');
 trusted = false;
 
-firewallRules = [ [ 'example.com', true ] ];
+sessionFirewall.setCell('example.com', 'example.com', '*', 2);
+const exactFirstPartyRules = typeof sessionFirewall.export1stPartyRules()[0] === 'string';
 await refresh('filteringBehaviorChanged');
 assert.equal(inject(details), undefined, 'firewall allow changes invalidate the snapshot');
-firewallRules = [];
+assert.equal(inject({ ...details, frameId: 8, url: frames.get(8).rawURL }), undefined,
+    'a top-level allow rule suppresses scriptlets in cross-origin child frames');
+sessionFirewall.reset();
 await refresh('filteringBehaviorChanged');
 assert.ok(inject(details), 'removing the allow rule restores injection');
+for ( const [ label, rules, bypass ] of [
+    [ 'parent hostname allow', [ [ 'com', 'com', 2 ] ], !exactFirstPartyRules ],
+    [ 'global wildcard allow', [ [ '*', '*', 2 ] ], !exactFirstPartyRules ],
+    [ 'destination wildcard allow', [ [ 'example.com', '*', 2 ] ], !exactFirstPartyRules ],
+    [ 'source wildcard allow', [ [ '*', 'example.com', 2 ] ], false ],
+    [ 'exact block overrides parent allow', [ [ 'com', 'com', 2 ], [ 'example.com', 'example.com', 1 ] ], false ],
+    [ 'exact noop overrides parent allow', [ [ 'com', 'com', 2 ], [ 'example.com', 'example.com', 3 ] ], false ],
+    [ 'child hostname allow', [ [ 'other.test', 'other.test', 2 ] ], false ],
+] ) {
+    sessionFirewall.reset();
+    for ( const [ src, des, action ] of rules ) {
+        sessionFirewall.setCell(src, des, '*', action);
+    }
+    await refresh('filteringBehaviorChanged');
+    assert.equal(inject(details) === undefined, bypass, label);
+    assert.equal(inject({ ...details, frameId: 8, url: frames.get(8).rawURL }) === undefined,
+        bypass, `${label}: child frames use the top-level hostname`);
+}
+sessionFirewall.reset();
+await refresh('filteringBehaviorChanged');
 context.logger.enabled = false;
 await refresh('loggerDisabled');
 assert.equal(inject(details).bcSecret, '', 'logger disable clears its secret');

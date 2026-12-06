@@ -1095,6 +1095,7 @@ section('upstream drift');
     const explicitStart = /await scripting\.start\(/.test(engine);
     const perHostname = explicitStart || /scripting\.onGetContentScripts\(/.test(engine);
     const separateGlobals = /const scriptletGlobals = \{/.test(engine);
+    const exactFirstPartyRules = /topFrameRulesMatcher\(new Set\(/.test(engine);
     const hasFrameManager = /import \* as frameManager from '\.\/vapi-contexts\.js';/.test(readRepo('platform/chromium/vapi-scripting.js'));
     const checks = [
         // The registration API this port's vapi-scripting.js stands in for,
@@ -1156,7 +1157,13 @@ section('upstream drift');
           'the trusted-site early bailout changed shape; reconcile injectFrameScriptlets() in mv3-post.js' ],
         [ 'src/js/scriptlet-filtering.js', /export1stPartyRules\(\)\.filter\(a =>\s*a\[1\] !== 'behind-the-scene'\s*\)/,
           'the first-party firewall-rule snapshot changed; reconcile topFrameRulesBailout() in mv3-post.js' ],
-        [ 'src/js/scriptlet-filtering.js', /if \( typeof value === 'boolean' \) \{ return value; \}[\s\S]*?return rules\.get\('\*'\) === true;/,
+        [ 'src/js/dynamic-net-filtering.js', exactFirstPartyRules
+            ? /export1stPartyRules\(\) \{[\s\S]*?if \( value !== 0b10 \) \{ continue; \}[\s\S]*?if \( src === '\*' \|\| src !== des \) \{ continue; \}\s*out\.push\(src\);/
+            : /export1stPartyRules\(\) \{[\s\S]*?if \( match\[1\] !== match\[2\] && match\[2\] !== '\*' \) \{ continue; \}[\s\S]*?out\.push\(\[ match\[1\], value === 2 \]\);/,
+          'the first-party firewall-rule export changed; reconcile topFrameRulesBailout() in mv3-post.js' ],
+        [ 'src/js/scriptlet-filtering.js', exactFirstPartyRules
+            ? /return rules\.has\(topurl\.hostname\);[\s\S]*?topFrameRulesMatcher\(new Set\(/
+            : /if \( typeof value === 'boolean' \) \{ return value; \}[\s\S]*?return rules\.get\('\*'\) === true;[\s\S]*?topFrameRulesMatcher\(new Map\(/,
           'topFrameRulesMatcher changed its matching rules; reconcile topFrameRulesBailout() in mv3-post.js' ],
         // The scriptlet->logger relay the ISOLATED-world func mirrors.
         [ 'src/js/scriptlet-filtering.js', /self\.vAPI\s*&&\s*self\.vAPI\.messaging/,

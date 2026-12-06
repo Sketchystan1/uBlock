@@ -637,23 +637,23 @@ const internScriptletArgs = ( ) => {
 };
 
 // Upstream's second early bailout (`topFrameRulesMatcher` in
-// `src/js/scriptlet-filtering.js`): the session firewall's first-party rules,
-// snapshotted when globals are prepared, matched against the top-level document's
-// hostname and its parent domains, then `*`. The first rule found decides,
-// and only an `allow` rule bails out. Rebuilt whenever upstream re-registers
-// or resets its hostname cache -- including every filteringBehaviorChanged.
+// `src/js/scriptlet-filtering.js`): current exports contain exact first-party
+// allow hostnames; older releases export boolean tuples with parent/`*` fallback.
+// Rebuilt whenever upstream invalidates globals, including filteringBehaviorChanged.
 let topFrameRules = { globals: undefined, rules: new Map() };
 
 const topFrameRulesBailout = (globals, tabHostname) => {
     if ( topFrameRules.globals !== globals ) {
+        const rules = sessionFirewall.export1stPartyRules().filter(a =>
+            a[1] !== 'behind-the-scene'
+        );
         topFrameRules = {
             globals,
-            rules: new Map(sessionFirewall.export1stPartyRules().filter(a =>
-                a[1] !== 'behind-the-scene'
-            )),
+            rules: Array.isArray(rules[0]) ? new Map(rules) : new Set(rules),
         };
     }
     const { rules } = topFrameRules;
+    if ( rules instanceof Set ) { return rules.has(tabHostname); }
     if ( rules.size === 0 ) { return false; }
     let pos = 0;
     do {
