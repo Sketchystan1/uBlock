@@ -99,16 +99,19 @@
 const VERSION = 2;
 const PAGE_SIZE = 65536*2;
 const HAYSTACK_START = 0;
-const HAYSTACK_SIZE = 8192;                         //   i32 /   i8
-const HAYSTACK_SIZE_SLOT = HAYSTACK_SIZE >>> 2;     //  2048 / 8192
-const TRIE0_SLOT     = HAYSTACK_SIZE_SLOT + 1;      //  2049 / 8196
-const TRIE1_SLOT     = HAYSTACK_SIZE_SLOT + 2;      //  2050 / 8200
-const CHAR0_SLOT     = HAYSTACK_SIZE_SLOT + 3;      //  2051 / 8204
-const CHAR1_SLOT     = HAYSTACK_SIZE_SLOT + 4;      //  2052 / 8208
-const RESULT_L_SLOT  = HAYSTACK_SIZE_SLOT + 5;      //  2053 / 8212
-const RESULT_R_SLOT  = HAYSTACK_SIZE_SLOT + 6;      //  2054 / 8216
-const RESULT_IU_SLOT = HAYSTACK_SIZE_SLOT + 7;      //  2055 / 8220
-const TRIE0_START    = HAYSTACK_SIZE_SLOT + 8 << 2; //         8224
+const HAYSTACK_U8_SIZE = 8192;
+const HAYSTACK_U32_SIZE = HAYSTACK_U8_SIZE >>> 2;
+//                                                   i32 /   i8
+const HAYSTACK_SIZE_SLOT = HAYSTACK_U32_SIZE;   //  2048 / 8192
+const TRIE0_SLOT     =  HAYSTACK_SIZE_SLOT + 1; //  2049 / 8196
+const TRIE1_SLOT      = HAYSTACK_SIZE_SLOT + 2; //  2050 / 8200
+const CHAR0_SLOT      = HAYSTACK_SIZE_SLOT + 3; //  2051 / 8204
+const CHAR1_SLOT      = HAYSTACK_SIZE_SLOT + 4; //  2052 / 8208
+const RESULT_L_SLOT   = HAYSTACK_SIZE_SLOT + 5; //  2053 / 8212
+const RESULT_R_SLOT   = HAYSTACK_SIZE_SLOT + 6; //  2054 / 8216
+const RESULT_IU_SLOT  = HAYSTACK_SIZE_SLOT + 7; //  2055 / 8220
+const TRIE0_U32_START = HAYSTACK_SIZE_SLOT + 8; //  2056 /
+const TRIE0_U8_START  = TRIE0_U32_START << 2;   //       / 8224
 
 const CELL_BYTE_LENGTH = 12;
 const MIN_FREE_CELL_BYTE_LENGTH = CELL_BYTE_LENGTH * 8;
@@ -135,13 +138,13 @@ export class BidiTrieContainer {
         const len = PAGE_SIZE * 4;
         this.buf8 = new Uint8Array(len);
         this.buf32 = new Uint32Array(this.buf8.buffer);
-        this.buf32[TRIE0_SLOT] = TRIE0_START;
+        this.buf32[TRIE0_SLOT] = TRIE0_U8_START;
         this.buf32[TRIE1_SLOT] = this.buf32[TRIE0_SLOT];
         this.buf32[CHAR0_SLOT] = len >>> 1;
         this.buf32[CHAR1_SLOT] = this.buf32[CHAR0_SLOT];
         this.haystack = this.buf8.subarray(
             HAYSTACK_START,
-            HAYSTACK_START + HAYSTACK_SIZE
+            HAYSTACK_START + HAYSTACK_U8_SIZE
         );
         this.extraHandler = extraHandler;
         this.textDecoder = null;
@@ -163,8 +166,8 @@ export class BidiTrieContainer {
     }
 
     setHaystackLen(v) {
-        if ( v > HAYSTACK_SIZE ) {
-            v = HAYSTACK_SIZE;
+        if ( v > HAYSTACK_U8_SIZE ) {
+            v = HAYSTACK_U8_SIZE;
         }
         this.buf32[HAYSTACK_SIZE_SLOT] = v;
         return v;
@@ -572,7 +575,7 @@ export class BidiTrieContainer {
 
     async toSelfie() {
         const buf32 = this.buf32.subarray(0, this.buf32[CHAR1_SLOT] + 3 >>> 2);
-        const checksum = await getChecksumAsync(buf32);
+        const checksum = await getChecksumAsync(buf32.subarray(TRIE0_U32_START));
         return { version: VERSION, buf32, checksum };
     }
 
@@ -582,10 +585,12 @@ export class BidiTrieContainer {
         if ( selfie.buf32 instanceof Uint32Array === false ) { return false; }
         const byteLength = selfie.buf32.length << 2;
         if ( byteLength === 0 ) { return false; }
-        const checksum = await getChecksumAsync(selfie.buf32);
+        const checksum = await getChecksumAsync(selfie.buf32.subarray(TRIE0_U32_START));
         if ( selfie.checksum !== checksum ) { return false; }
         this.reallocateBuf(byteLength);
         this.buf32.set(selfie.buf32);
+        this.lastStored = '';
+        this.lastStoredLen = this.lastStoredIndex = 0;
         return true;
     }
 
@@ -846,11 +851,11 @@ export class BidiTrieContainer {
         this.buf32 = new Uint32Array(this.buf8.buffer);
         this.haystack = this.buf8.subarray(
             HAYSTACK_START,
-            HAYSTACK_START + HAYSTACK_SIZE
+            HAYSTACK_START + HAYSTACK_U8_SIZE
         );
     }
 
-    static HAYSTACK_SIZE = HAYSTACK_SIZE;
+    static HAYSTACK_SIZE = HAYSTACK_U8_SIZE;
 
     // Code below is to attempt to load a WASM module which implements:
     //
@@ -889,7 +894,7 @@ export class BidiTrieContainer {
         this.buf32 = new Uint32Array(this.buf8.buffer);
         this.haystack = this.buf8.subarray(
             HAYSTACK_START,
-            HAYSTACK_START + HAYSTACK_SIZE
+            HAYSTACK_START + HAYSTACK_U8_SIZE
         );
         this.matches = instance.exports.matches;
         this.startsWith = instance.exports.startsWith;
