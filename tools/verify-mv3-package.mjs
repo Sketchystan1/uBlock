@@ -1165,8 +1165,10 @@ section('upstream drift');
             ? /return rules\.has\(topurl\.hostname\);[\s\S]*?topFrameRulesMatcher\(new Set\(/
             : /if \( typeof value === 'boolean' \) \{ return value; \}[\s\S]*?return rules\.get\('\*'\) === true;[\s\S]*?topFrameRulesMatcher\(new Map\(/,
           'topFrameRulesMatcher changed its matching rules; reconcile topFrameRulesBailout() in mv3-post.js' ],
-        // The scriptlet->logger relay the ISOLATED-world func mirrors.
-        [ 'src/js/scriptlet-filtering.js', /self\.vAPI\s*&&\s*self\.vAPI\.messaging/,
+        // Upstream 97889a567 uses optional chaining and permits only logger
+        // messages. Accept the equivalent legacy probe for stable releases;
+        // test-mv3-scriptlet-injection.mjs checks the MV3 relay's message guard.
+        [ 'src/js/scriptlet-filtering.js', /if \( (?:self\.vAPI\?\.messaging|self\.vAPI\s*&&\s*self\.vAPI\.messaging) \) \{/,
           'the scriptlet->logger relay no longer probes self.vAPI.messaging, which the ISOLATED-world relay in mv3-shims.js mirrors' ],
         [ 'src/js/scriptlet-filtering.js', /vAPI\.messaging\.send\(\s*'contentscript'/,
           'the relay no longer sends on the "contentscript" channel, which the ISOLATED-world relay in mv3-shims.js forwards to' ],

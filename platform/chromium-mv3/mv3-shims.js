@@ -1680,7 +1680,8 @@ const prepareScriptletInjection = (
                     bcSecret.postMessage('iamready!');
                     break;
                 case 'object':
-                    if ( self.vAPI && self.vAPI.messaging ) {
+                    if ( msg?.what !== 'messageToLogger' ) { break; }
+                    if ( self.vAPI?.messaging ) {
                         self.vAPI.messaging.send('contentscript', msg);
                     } else {
                         console.log(`[uBO][${msg.type}]${msg.text}`);

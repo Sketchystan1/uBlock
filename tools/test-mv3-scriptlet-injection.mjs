@@ -140,6 +140,87 @@ context.mv3RegisteredScriptletGlobals = scripting.mv3RegisteredScriptletGlobals;
 run(withoutImports(read('static-ext-filtering-db')));
 run(withoutImports(read('scriptlet-filtering-core')));
 const engineSource = read('scriptlet-filtering');
+// Run the actual injected relay with browser I/O stubbed. Checking globals
+// alone does not show which page messages reach the extension's handlers.
+const prepareSource = /^const prepareScriptletInjection = \([\s\S]*?^\};/m.exec(read('mv3-shims'));
+assert.ok(prepareSource, 'packaged scriptlet preparation function exists');
+const upstreamRelaySource = /^function initCommChannel\(name\) \{[\s\S]*?^\}/m.exec(engineSource);
+assert.ok(upstreamRelaySource, 'upstream scriptlet logger relay exists');
+const makeRelay = (source, functionName, messagingState = 'ready') => {
+    const channels = [];
+    const forwarded = [];
+    const logged = [];
+    const self = {
+        BroadcastChannel: class {
+            constructor(name) {
+                this.name = name;
+                this.sent = [];
+                channels.push(this);
+            }
+            postMessage(message) { this.sent.push(message); }
+        },
+    };
+    if ( messagingState !== 'no-vapi' ) {
+        self.vAPI = {};
+        if ( messagingState === 'ready' ) {
+            self.vAPI.messaging = { send: (channel, message) => {
+                forwarded.push([ channel, plain(message) ]);
+            } };
+        }
+    }
+    const relayContext = vm.createContext({
+        self,
+        document: { location: { hostname: 'example.com' } },
+        console: { log: message => logged.push(message) },
+    });
+    const install = vm.runInContext(`${source}\n${functionName};`, relayContext);
+    return {
+        channels, forwarded, logged,
+        install: (name = 'logger-probe') => install(name, 'example.com', [], [], {}, []),
+        receive: data => channels[0].onmessage({ data }),
+    };
+};
+for ( const messagingState of [ 'ready', 'no-vapi', 'no-messaging' ] ) {
+    const relay = makeRelay(prepareSource[0], 'prepareScriptletInjection', messagingState);
+    const upstreamRelay = makeRelay(upstreamRelaySource[0], 'initCommChannel', messagingState);
+    for ( const candidate of [ relay, upstreamRelay ] ) {
+        candidate.install();
+        assert.equal(candidate.channels[0].name, 'logger-probe', 'use the registered logger secret');
+        assert.deepEqual(candidate.channels[0].sent, [ 'iamready!' ], 'announce readiness when installed');
+        candidate.receive('areyouready?');
+        assert.deepEqual(candidate.channels[0].sent, [ 'iamready!', 'iamready!' ], 'answer a late payload handshake');
+        candidate.receive('unrecognized-handshake');
+        assert.equal(candidate.channels[0].sent.length, 2, 'ignore unrelated string messages');
+        candidate.receive({ what: 'messageToLogger', type: 'info', text: 'scriptlet probe' });
+        candidate.install();
+        assert.equal(candidate.channels.length, 1, 'repeated injection keeps one logger relay');
+    }
+    assert.deepEqual(relay.forwarded, upstreamRelay.forwarded, 'logger forwarding agrees with upstream');
+    assert.deepEqual(relay.logged, upstreamRelay.logged, 'console fallback agrees with upstream');
+    if ( messagingState === 'ready' ) {
+        assert.deepEqual(relay.forwarded, [ [ 'contentscript', {
+            what: 'messageToLogger', type: 'info', text: 'scriptlet probe',
+        } ] ], 'only the contentscript channel receives logger messages');
+        assert.deepEqual(relay.logged, []);
+    } else {
+        assert.deepEqual(relay.forwarded, []);
+        assert.deepEqual(relay.logged, [ '[uBO][info]scriptlet probe' ], 'missing messaging falls back to the console');
+    }
+    const beforeUnrelated = plain([ relay.forwarded, relay.logged ]);
+    for ( const message of [
+        { what: 'getScriptletList' },
+        { what: 'getScriptletList', type: 'info', text: 'not a logger message' },
+        {}, [], null, 1, true, undefined,
+    ] ) {
+        relay.receive(message);
+    }
+    assert.deepEqual(plain([ relay.forwarded, relay.logged ]), beforeUnrelated,
+        'unrelated and malformed page messages never reach extension handlers or the console');
+}
+const disabledRelay = makeRelay(prepareSource[0], 'prepareScriptletInjection');
+disabledRelay.install('');
+assert.equal(disabledRelay.channels.length, 0, 'a disabled logger opens no channel');
+
 const perHostname = /scripting\.(?:onGetContentScripts|start)\(/.test(engineSource);
 // Upstream 73ef1b23f stopped exposing the unused resource origin/secret to
 // scriptlets. Older releases still need valid values and secret rotation.
