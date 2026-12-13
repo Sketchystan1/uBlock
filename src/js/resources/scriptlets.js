@@ -1996,11 +1996,26 @@ function trustedPreventDomBypass(
     if ( methodPath === '' ) { return; }
     const safe = safeSelf();
     const logPrefix = safe.makeLogPrefix('trusted-prevent-dom-bypass', methodPath, targetProp);
+    const elemQSA = self.Element.prototype.querySelectorAll;
+    const fragQSA = self.DocumentFragment.prototype.querySelectorAll;
     proxyApplyFn(methodPath, function(context) {
-        const elems = context.callArgs.filter(e => e instanceof HTMLElement);
+        // Collect embedded contexts nested in the inserted nodes before the
+        // call, since a DocumentFragment is emptied once inserted.
+        const elems = new Set();
+        for ( const arg of context.callArgs ) {
+            let descendants;
+            if ( arg instanceof HTMLElement ) {
+                elems.add(arg);
+                descendants = elemQSA.call(arg, 'iframe,frame,object');
+            } else if ( arg instanceof DocumentFragment ) {
+                descendants = fragQSA.call(arg, 'iframe,frame,object');
+            }
+            if ( descendants === undefined ) { continue; }
+            for ( const elem of descendants ) { elems.add(elem); }
+        }
         const r = context.reflect();
-        if ( elems.length === 0 ) { return r; }
-        for ( const elem of new Set(elems) ) {
+        if ( elems.size === 0 ) { return r; }
+        for ( const elem of elems ) {
             try {
                 if ( `${elem.contentWindow}` !== '[object Window]' ) { continue; }
                 if ( elem.contentWindow.location.href !== 'about:blank' ) {
@@ -2022,7 +2037,17 @@ function trustedPreventDomBypass(
                         it[chain] = me[chain];
                     }
                 } else {
-                    Object.defineProperty(elem, 'contentWindow', { value: self });
+                    // Hand out the parent context only while the embedded
+                    // context is same-origin (i.e. usable for a bypass); once
+                    // it has navigated cross-origin, give back the real one so
+                    // that legitimate embeds (postMessage etc.) keep working.
+                    const realWin = elem.contentWindow;
+                    Object.defineProperty(elem, 'contentWindow', {
+                        get() {
+                            try { void realWin.location.href; } catch { return realWin; }
+                            return self;
+                        },
+                    });
                 }
                 safe.uboLog(logPrefix, 'Bypass prevented');
             } catch {
