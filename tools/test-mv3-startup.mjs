@@ -146,6 +146,17 @@ if ( fs.existsSync(networkPath) ) {
     console.log('Network runtime checks passed: early suspension, per-tab release, fallback, opt-out and filter errors.');
 }
 const source = fs.readFileSync(path.join(pkgDir, 'js/start.js'), 'utf8');
+
+// Check the packaged loader independently of upstream's copy script. A
+// missing trie module would otherwise silently fall back to JS at startup.
+if ( /^\s*(?:µb\.)?staticNetFilteringEngine\.enableWASM\s*\(/m.test(source) ) {
+    for ( const name of [ 'hntrie', 'biditrie' ] ) {
+        const file = `js/wasm/${name}.wasm`;
+        const bytes = fs.readFileSync(path.join(pkgDir, file));
+        assert.ok(WebAssembly.validate(bytes), `startup requires a valid ${file}`);
+    }
+}
+
 const match = /^([ \t]*)\/\/ https:\/\/github\.com\/uBlockOrigin\/uBlock-issues\/issues\/1547\r?\n\1if \( lastVersionInt === 0 && vAPI\.webextFlavor\.soup\.has\('chromium'\) \) \{\r?\n[\s\S]*?^\1\}/m.exec(source);
 assert.ok(match, 'packaged first-install restart guard exists');
 

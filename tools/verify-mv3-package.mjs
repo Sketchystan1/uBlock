@@ -166,16 +166,19 @@ const REQUIRED_FILES = [
     'js/reverselookup-worker.js',
     'js/resources/scriptlets.js',
     'lib/lz4/lz4-block-codec-js.js',
-    // The WASM flavor the shims import for LZ4-selfie decompression, the
-    // module it fetches, and the engine's other WASM modules (fetched by
-    // start.js / storage.js once the manifest CSP opts into
-    // 'wasm-unsafe-eval' -- see the wasm check below).
+    // The shims still import both LZ4 codecs. Upstream copies all of src/lib,
+    // including the WASM modules used by older releases.
     'lib/lz4/lz4-block-codec-wasm.js',
     'lib/lz4/lz4-block-codec.wasm',
-    'js/wasm/hntrie.wasm',
-    'js/wasm/biditrie.wasm',
     'lib/publicsuffixlist/wasm/publicsuffixlist.wasm',
 ];
+
+// Upstream stopped shipping the trie modules in 1.77.5rc0 but kept their
+// sources for other builds. Check the copy step in the selected release tree
+// so a missing file (or an entire missing directory) still fails older builds.
+if ( /^\s*cp\s+.*\bsrc\/js\/wasm\b/m.test(readRepo('tools/copy-common-files.sh')) ) {
+    REQUIRED_FILES.push('js/wasm/hntrie.wasm', 'js/wasm/biditrie.wasm');
+}
 
 for ( const rel of REQUIRED_FILES ) {
     if ( existsPkg(rel) ) { continue; }
@@ -1427,18 +1430,9 @@ for ( const [ script, label ] of [
 
 section('port self-checks');
 
-// WebAssembly opt-in. The MV3 manifest's extension_pages CSP is this fork's
-// to set, and it opts into 'wasm-unsafe-eval' -- the divergence from the MV2
-// Chromium build is deliberate: uBO's WASM fast paths (LZ4-block decompression
-// of the filtering-engine selfie, hntrie/biditrie matching, the public suffix
-// list) are 5-20x faster than their JS implementations, which matters every
-// time a service worker cold-boots. uBO gates all of it on `vAPI.canWASM`,
-// which the shims' normalized `getManifest()` flips by reading this CSP. The
-// pieces this depends on are all asserted here: the CSP token itself, the
-// WASM codec import + its build-time service-worker rewrite, and the packaged
-// .wasm modules. (A selfie written by a JS-mode engine loads fine under WASM
-// mode and vice versa -- the trie selfie format is engine-agnostic and the
-// LZ4 block format is codec-agnostic; see docs/mv3-deployment.md.)
+// Older releases use the WASM opt-in. Even when upstream selects JS for LZ4,
+// the shim statically imports the WASM codec, so its service-worker path
+// rewrite is required at module evaluation time.
 {
     const problems = [];
     const csp = manifest.content_security_policy?.extension_pages || '';
