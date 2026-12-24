@@ -1,0 +1,9 @@
+{
+  "tag": "1.78.2",
+  "upstream": "6e0acf8de00de87d8982f14ae58a4fdcab258b19",
+  "port": "d342c45c56eb35a282f8b3cffa238847164643db",
+  "tooling": "d342c45c56eb35a282f8b3cffa238847164643db",
+  "forkBuild": 518,
+  "pinned": false,
+  "reason": "Current MV3 port"
+}
